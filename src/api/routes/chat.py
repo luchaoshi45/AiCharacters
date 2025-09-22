@@ -1,9 +1,12 @@
-"""聊天相关API路由"""
+"""聊天相关API路由 - 流式输出版本"""
 
 from fastapi import APIRouter, HTTPException
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 from typing import List, Optional
 import uuid
+import json
+import asyncio
 from datetime import datetime
 from src.services.ai_service import ai_service
 
@@ -16,7 +19,7 @@ class ChatMessage(BaseModel):
     user_message: str
     character_response: str
     timestamp: datetime
-    message_type: str = "text"  # text, voice
+    message_type: str = "text"
 
 class ChatRequest(BaseModel):
     """聊天请求模型"""
@@ -24,48 +27,69 @@ class ChatRequest(BaseModel):
     message: str
     use_voice: bool = False
 
-class ChatResponse(BaseModel):
-    """聊天响应模型"""
-    message_id: str
-    character_response: str
-    audio_url: Optional[str] = None
-
 # 简单的内存存储（生产环境应使用数据库）
 chat_history: List[ChatMessage] = []
 
-@router.post("/send", response_model=ChatResponse)
-async def send_message(request: ChatRequest):
-    """发送消息给角色"""
+@router.post("/send")
+async def send_message_stream(request: ChatRequest):
+    """发送消息给角色（流式响应）"""
     try:
-        # 使用AI服务生成回复
-        character_response = await ai_service.chat_with_character(
-            character_id=request.character_id,
-            message=request.message
+        async def generate_response():
+            # 使用AI服务生成回复
+            character_response = await ai_service.chat_with_character(
+                character_id=request.character_id,
+                message=request.message
+            )
+            
+            # 保存聊天记录
+            message_id = str(uuid.uuid4())
+            chat_message = ChatMessage(
+                id=message_id,
+                character_id=request.character_id,
+                user_message=request.message,
+                character_response=character_response,
+                timestamp=datetime.now(),
+                message_type="voice" if request.use_voice else "text"
+            )
+            chat_history.append(chat_message)
+            
+            # 流式输出，逐字发送
+            words = character_response.split()
+            accumulated_text = ""
+            
+            for i, word in enumerate(words):
+                accumulated_text += word + " "
+                chunk_data = {
+                    "type": "chunk",
+                    "content": word + " ",
+                    "accumulated": accumulated_text.strip(),
+                    "index": i,
+                    "total": len(words),
+                    "done": False,
+                    "message_id": message_id
+                }
+                yield f"data: {json.dumps(chunk_data, ensure_ascii=False)}\n\n"
+                await asyncio.sleep(0.03)  # 30ms延迟，控制输出速度
+            
+            # 发送完成标记
+            final_data = {
+                "type": "done",
+                "content": character_response,
+                "done": True,
+                "message_id": message_id,
+                "audio_url": f"/api/voice/tts/{message_id}" if request.use_voice else None
+            }
+            yield f"data: {json.dumps(final_data, ensure_ascii=False)}\n\n"
+            
+        return StreamingResponse(
+            generate_response(),
+            media_type="text/plain; charset=utf-8",
+            headers={
+                "Cache-Control": "no-cache",
+                "Connection": "keep-alive",
+                "Content-Type": "text/plain; charset=utf-8"
+            }
         )
-        
-        message_id = str(uuid.uuid4())
-        
-        # 保存聊天记录（可选，因为AI服务已经有记忆）
-        chat_message = ChatMessage(
-            id=message_id,
-            character_id=request.character_id,
-            user_message=request.message,
-            character_response=character_response,
-            timestamp=datetime.now(),
-            message_type="voice" if request.use_voice else "text"
-        )
-        chat_history.append(chat_message)
-        
-        response = ChatResponse(
-            message_id=message_id,
-            character_response=character_response
-        )
-        
-        # 如果需要语音响应，添加音频URL
-        if request.use_voice:
-            response.audio_url = f"/api/voice/tts/{message_id}"
-        
-        return response
         
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"处理消息时出错: {str(e)}")

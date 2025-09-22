@@ -42,6 +42,13 @@ async def root():
     """返回前端页面"""
     return FileResponse("frontend/index.html")
 
+@app.get("/favicon.ico")
+async def favicon():
+    """返回favicon图标"""
+    from fastapi.responses import Response
+    # 返回一个空的 favicon 响应，避免 404 错误
+    return Response(content="", media_type="image/x-icon")
+
 @app.get("/health")
 async def health_check():
     """健康检查"""
