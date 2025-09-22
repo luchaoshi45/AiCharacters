@@ -175,8 +175,50 @@ class CharacterAI:
                 
                 return response.content
                 
-            except Exception as e2:
-                return f"抱歉，我现在无法回应。请稍后再试。(错误: {str(e2)})"
+            except Exception as inner_e:
+                print(f"AI 对话失败: {str(inner_e)}")
+                return f"抱歉，我现在无法回应。错误信息：{str(inner_e)}"
+
+    async def chat_stream(self, user_message: str):
+        """处理用户消息并返回流式AI回复"""
+        try:
+            # 获取对话历史
+            history = self.memory.chat_memory.messages
+            
+            # 创建流式对话链
+            from langchain_core.prompts import ChatPromptTemplate
+            stream_prompt = ChatPromptTemplate.from_messages([
+                ("system", self.system_prompt),
+                MessagesPlaceholder(variable_name="history"),
+                ("human", "{input}")
+            ])
+            
+            stream_chain = stream_prompt | self.llm
+            
+            # 流式调用AI
+            full_response = ""
+            async for chunk in stream_chain.astream({
+                "input": user_message,
+                "history": history
+            }):
+                if hasattr(chunk, 'content') and chunk.content:
+                    full_response += chunk.content
+                    yield chunk.content
+            
+            # 保存完整对话到记忆中
+            self.memory.chat_memory.add_user_message(user_message)
+            self.memory.chat_memory.add_ai_message(full_response)
+                
+        except Exception as e:
+            # 如果流式失败，回退到普通对话
+            try:
+                response = await self.chat(user_message)
+                # 模拟流式输出
+                words = response.split()
+                for word in words:
+                    yield word + " "
+            except Exception as inner_e:
+                yield f"抱歉，我现在无法回应。错误信息：{str(inner_e)}"
     
     def get_conversation_history(self) -> List[Dict[str, Any]]:
         """获取对话历史"""
@@ -250,6 +292,16 @@ class AIService:
             return "抱歉，找不到指定的角色。"
         
         return await character_ai.chat(message)
+    
+    async def chat_with_character_stream(self, character_id: str, message: str):
+        """与指定角色流式聊天"""
+        character_ai = self.get_character_ai(character_id)
+        if not character_ai:
+            yield "抱歉，找不到指定的角色。"
+            return
+        
+        async for chunk in character_ai.chat_stream(message):
+            yield chunk
     
     def get_character_history(self, character_id: str) -> List[Dict[str, Any]]:
         """获取与指定角色的对话历史"""

@@ -191,6 +191,44 @@
             background: #45a049 !important;
         }
         
+        /* 思考动画效果 */
+        .thinking-animation {
+            display: inline-flex;
+            align-items: center;
+            gap: 3px;
+        }
+        
+        .thinking-dot {
+            width: 8px;
+            height: 8px;
+            background: #666;
+            border-radius: 50%;
+            animation: thinking-bounce 1.4s infinite ease-in-out;
+        }
+        
+        .thinking-dot:nth-child(1) {
+            animation-delay: -0.32s;
+        }
+        
+        .thinking-dot:nth-child(2) {
+            animation-delay: -0.16s;
+        }
+        
+        .thinking-dot:nth-child(3) {
+            animation-delay: 0s;
+        }
+        
+        @keyframes thinking-bounce {
+            0%, 80%, 100% {
+                transform: scale(0.6);
+                opacity: 0.5;
+            }
+            40% {
+                transform: scale(1);
+                opacity: 1;
+            }
+        }
+        
         @media (max-width: 768px) {
             .main-content {
                 grid-template-columns: 1fr;
@@ -254,10 +292,10 @@
                 const charactersList = document.getElementById('characters-list');
                 charactersList.innerHTML = '';
                 
-                characters.forEach(character => {
+                characters.forEach((character, index) => {
                     const characterCard = document.createElement('div');
                     characterCard.className = 'character-card';
-                    characterCard.onclick = () => selectCharacter(character);
+                    characterCard.onclick = () => selectCharacter(character, characterCard);
                     
                     characterCard.innerHTML = `
                         <div class="character-name">${character.name}</div>
@@ -268,6 +306,11 @@
                     `;
                     
                     charactersList.appendChild(characterCard);
+                    
+                    // 默认选择第一个角色
+                    if (index === 0) {
+                        selectCharacter(character, characterCard);
+                    }
                 });
             } catch (error) {
                 console.error('加载角色失败:', error);
@@ -275,7 +318,7 @@
         }
         
         // 选择角色
-        function selectCharacter(character) {
+        function selectCharacter(character, cardElement = null) {
             currentCharacter = character;
             
             // 更新UI
@@ -285,7 +328,12 @@
             document.querySelectorAll('.character-card').forEach(card => {
                 card.classList.remove('active');
             });
-            event.target.closest('.character-card').classList.add('active');
+            
+            // 如果传入了卡片元素，直接使用；否则从事件中获取
+            const targetCard = cardElement || (event && event.target.closest('.character-card'));
+            if (targetCard) {
+                targetCard.classList.add('active');
+            }
             
             // 清空聊天记录
             const chatMessages = document.getElementById('chat-messages');
@@ -379,7 +427,19 @@
             const chatMessages = document.getElementById('chat-messages');
             const messageDiv = document.createElement('div');
             messageDiv.className = 'message character-message';
-            messageDiv.textContent = '正在输入...';
+            
+            // 创建思考动画
+            const thinkingDiv = document.createElement('div');
+            thinkingDiv.className = 'thinking-animation';
+            
+            // 创建三个跳动的点
+            for (let i = 0; i < 3; i++) {
+                const dot = document.createElement('div');
+                dot.className = 'thinking-dot';
+                thinkingDiv.appendChild(dot);
+            }
+            
+            messageDiv.appendChild(thinkingDiv);
             
             // 创建包装div
             const wrapperDiv = document.createElement('div');
@@ -395,6 +455,12 @@
         
         // 更新流式消息内容
         function updateStreamingMessage(element, content) {
+            // 如果还是思考动画状态，先清除动画
+            const thinkingAnimation = element.querySelector('.thinking-animation');
+            if (thinkingAnimation) {
+                element.innerHTML = '';
+            }
+            
             element.textContent = content;
             
             // 根据内容长度调整宽度

@@ -32,49 +32,46 @@ chat_history: List[ChatMessage] = []
 
 @router.post("/send")
 async def send_message_stream(request: ChatRequest):
-    """发送消息给角色（流式响应）"""
+    """发送消息给角色（真正的流式响应）"""
     try:
         async def generate_response():
-            # 使用AI服务生成回复
-            character_response = await ai_service.chat_with_character(
+            message_id = str(uuid.uuid4())
+            accumulated_text = ""
+            chunk_index = 0
+            
+            # 使用AI服务的真正流式输出
+            async for chunk in ai_service.chat_with_character_stream(
                 character_id=request.character_id,
                 message=request.message
-            )
+            ):
+                accumulated_text += chunk
+                chunk_index += 1
+                
+                chunk_data = {
+                    "type": "chunk",
+                    "content": chunk,
+                    "accumulated": accumulated_text.strip(),
+                    "index": chunk_index,
+                    "done": False,
+                    "message_id": message_id
+                }
+                yield f"data: {json.dumps(chunk_data, ensure_ascii=False)}\n\n"
             
             # 保存聊天记录
-            message_id = str(uuid.uuid4())
             chat_message = ChatMessage(
                 id=message_id,
                 character_id=request.character_id,
                 user_message=request.message,
-                character_response=character_response,
+                character_response=accumulated_text.strip(),
                 timestamp=datetime.now(),
                 message_type="voice" if request.use_voice else "text"
             )
             chat_history.append(chat_message)
             
-            # 流式输出，逐字发送
-            words = character_response.split()
-            accumulated_text = ""
-            
-            for i, word in enumerate(words):
-                accumulated_text += word + " "
-                chunk_data = {
-                    "type": "chunk",
-                    "content": word + " ",
-                    "accumulated": accumulated_text.strip(),
-                    "index": i,
-                    "total": len(words),
-                    "done": False,
-                    "message_id": message_id
-                }
-                yield f"data: {json.dumps(chunk_data, ensure_ascii=False)}\n\n"
-                await asyncio.sleep(0.03)  # 30ms延迟，控制输出速度
-            
             # 发送完成标记
             final_data = {
                 "type": "done",
-                "content": character_response,
+                "content": accumulated_text.strip(),
                 "done": True,
                 "message_id": message_id,
                 "audio_url": f"/api/voice/tts/{message_id}" if request.use_voice else None
