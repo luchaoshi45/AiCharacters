@@ -320,3 +320,4 @@ data/
 cache/
 temp_files/
 test.txt
+*.mp3

@@ -294,11 +294,6 @@
         
         // 停止当前播放的音频
         function stopCurrentAudio() {
-            // 停止浏览器语音合成
-            if (window.speechSynthesis) {
-                window.speechSynthesis.cancel();
-            }
-            
             // 停止音频播放
             if (currentAudio) {
                 currentAudio.pause();
@@ -566,9 +561,9 @@
         // 播放TTS音频
         async function playTTSAudio(text, characterId) {
             try {
-                // 设置超时时间 (3秒)
+                // 设置超时时间 (30秒)
                 const timeoutPromise = new Promise((_, reject) => {
-                    setTimeout(() => reject(new Error('TTS请求超时')), 3000);
+                    setTimeout(() => reject(new Error('TTS请求超时')), 30000);
                 });
                 
                 const fetchPromise = fetch('/api/voice/tts', {
@@ -591,13 +586,27 @@
                 }
                 
                 const contentType = response.headers.get('content-type');
+                const ttsStatus = response.headers.get('x-tts-status');
                 
                 if (contentType && contentType.includes('audio')) {
+                    // 检查是否是降级方案
+                    if (ttsStatus === 'fallback') {
+                        console.log('TTS服务暂不可用，已静默跳过');
+                        return;
+                    }
+                    
                     // 停止之前的音频
                     stopCurrentAudio();
                     
-                    // 获取音频数据并播放 (OpenAI TTS)
+                    // 获取音频数据并播放
                     const audioBlob = await response.blob();
+                    
+                    // 检查音频文件大小
+                    if (audioBlob.size < 1000) {
+                        console.log('TTS返回的音频文件太小，可能是降级方案');
+                        return;
+                    }
+                    
                     const audioUrl = URL.createObjectURL(audioBlob);
                     const audio = new Audio(audioUrl);
                     
@@ -617,75 +626,33 @@
                         if (currentAudio === audio) {
                             currentAudio = null;
                         }
-                        // 降级到浏览器TTS
-                        playBrowserTTS(text, characterId);
+                        // 静默处理音频播放错误，不再弹出警告
                     };
                     
-                    await audio.play();
-                } else {
-                    // 服务器返回错误，使用浏览器TTS
-                    const result = await response.json();
-                    if (result.error === 'openai_tts_unavailable') {
-                        playBrowserTTS(text, characterId);
-                    } else {
-                        throw new Error(result.message || 'TTS服务不可用');
+                    try {
+                        await audio.play();
+                        console.log('TTS音频播放成功');
+                    } catch (playError) {
+                        console.error('音频播放被浏览器阻止:', playError);
+                        // 静默处理播放错误，不再弹出警告
+                        URL.revokeObjectURL(audioUrl);
+                        if (currentAudio === audio) {
+                            currentAudio = null;
+                        }
                     }
+                } else {
+                    // 服务器返回错误
+                    const result = await response.json();
+                    throw new Error(result.detail || result.message || 'TTS服务不可用');
                 }
                 
             } catch (error) {
-                console.error('TTS播放失败，使用浏览器语音合成:', error);
-                playBrowserTTS(text, characterId);
-            }
-        }
-        
-        // 缓存语音选择结果
-        let cachedVoices = null;
-        
-        // 浏览器内置语音合成 (降级方案)
-        function playBrowserTTS(text, characterId) {
-            if (!window.speechSynthesis) {
-                console.error('浏览器不支持语音合成');
-                return;
-            }
-            
-            // 停止当前播放的语音
-            window.speechSynthesis.cancel();
-            
-            const utterance = new SpeechSynthesisUtterance(text);
-            
-            // 根据角色设置不同的语音参数 (提高语速)
-            const voiceSettings = {
-                'harry_potter': { rate: 1.3, pitch: 1.2 },  // 年轻声音，较快语速
-                'socrates': { rate: 1.1, pitch: 0.8 },     // 沉稳声音，适中语速
-                'sherlock': { rate: 1.2, pitch: 1.0 },     // 理性声音，较快语速
-                'default': { rate: 1.2, pitch: 1.0 }       // 默认较快语速
-            };
-            
-            const settings = voiceSettings[characterId] || voiceSettings['default'];
-            utterance.rate = settings.rate;
-            utterance.pitch = settings.pitch;
-            utterance.volume = 0.8;
-            
-            // 使用缓存的语音选择，避免重复查询
-            if (!cachedVoices) {
-                cachedVoices = window.speechSynthesis.getVoices();
-            }
-            
-            if (cachedVoices.length > 0) {
-                // 优先选择中文语音
-                const chineseVoice = cachedVoices.find(voice => 
-                    voice.lang.includes('zh') || voice.lang.includes('CN')
-                );
-                if (chineseVoice) {
-                    utterance.voice = chineseVoice;
+                console.error('TTS播放失败:', error);
+                // 静默处理TTS错误，不再弹出警告
+                if (error.message && error.message.includes('TTS请求超时')) {
+                    console.log('TTS请求超时，已静默跳过');
                 }
             }
-            
-            utterance.onerror = (error) => {
-                console.error('浏览器语音合成失败:', error);
-            };
-            
-            window.speechSynthesis.speak(utterance);
         }
         
         // 回车发送消息
@@ -711,23 +678,7 @@
         window.onload = function() {
             loadCharacters();
             initializeVoiceButton();
-            initializeVoices();
         };
-        
-        // 初始化语音列表缓存
-        function initializeVoices() {
-            if (window.speechSynthesis) {
-                // 预先加载语音列表
-                cachedVoices = window.speechSynthesis.getVoices();
-                
-                // 如果语音列表为空，监听voiceschanged事件
-                if (cachedVoices.length === 0) {
-                    window.speechSynthesis.onvoiceschanged = function() {
-                        cachedVoices = window.speechSynthesis.getVoices();
-                    };
-                }
-            }
-        }
         
         // 初始化语音按钮状态
         function initializeVoiceButton() {

@@ -5,7 +5,7 @@ import sys
 import os
 
 # 添加src目录到Python路径
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), 'src'))
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 
 from src.services.ai_service import ai_service
 from src.config import settings
@@ -86,7 +86,10 @@ async def test_character_skills():
         print(f"📋 {character_id} 的技能:")
         
         for skill in skills:
-            print(f"   - {skill.name}: {skill.description}")
+            if isinstance(skill, dict):
+                print(f"   - {skill.get('name', 'Unknown')}: {skill.get('description', 'No description')}")
+            else:
+                print(f"   - {skill.name}: {skill.description}")
         
         print()
 
